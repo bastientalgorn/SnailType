@@ -250,9 +250,19 @@ main {
     color: #ffffff;
 }
 
+/* Black wall: the letter itself becomes invisible, but the correctness
+   rectangle underneath (green for correct, red for incorrect) stays visible
+   so the user can still see their accuracy at a glance. */
 .target-text .char.blackwall-hidden {
-    opacity: 0;
-    transition: opacity 0.15s ease;
+    color: transparent !important;
+    text-decoration-color: transparent !important;
+    transition: color 0.15s ease;
+}
+
+.target-text .char.correct.blackwall-hidden,
+.target-text .char.corrected.blackwall-hidden {
+    background-color: rgba(76, 175, 80, 0.35);
+    border-radius: 3px;
 }
 
 .input-area {

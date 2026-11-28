@@ -927,13 +927,20 @@ class TypingTest {
 
     // Hide every character up to (not including) the current blackWallIdx.
     // `chars` can be passed in (already queried) to avoid re-querying the DOM.
+    // The letter's color is set to transparent (not its opacity), so the
+    // correctness background rectangle (correct/incorrect) stays visible.
+    // Set both via a CSS class and directly inline, so the effect still
+    // works even if a cached/stale stylesheet hasn't picked up the
+    // '.blackwall-hidden' rule yet.
     applyBlackWall(chars) {
         const targetDiv = document.getElementById('target-text');
         if (!targetDiv) return;
         const nodeList = chars || targetDiv.querySelectorAll('.char');
         const hideCount = Math.floor(this.blackWallIdx || 0);
         nodeList.forEach((el, i) => {
-            el.classList.toggle('blackwall-hidden', i < hideCount);
+            const hidden = i < hideCount;
+            el.classList.toggle('blackwall-hidden', hidden);
+            el.style.color = hidden ? 'transparent' : '';
         });
     }
 
@@ -941,7 +948,10 @@ class TypingTest {
     clearBlackWall() {
         const targetDiv = document.getElementById('target-text');
         if (!targetDiv) return;
-        targetDiv.querySelectorAll('.blackwall-hidden').forEach(el => el.classList.remove('blackwall-hidden'));
+        targetDiv.querySelectorAll('.char').forEach(el => {
+            el.classList.remove('blackwall-hidden');
+            el.style.color = '';
+        });
     }
 
     // Render a live debug block showing the progress bar's config and
@@ -971,6 +981,11 @@ class TypingTest {
             lines.push(`idx: ${extra.idx.toFixed(2)} / ${extra.numChars - 1}`);
             if (extra.leftPx !== undefined) {
                 lines.push(`position: left=${extra.leftPx.toFixed(0)}px top=${extra.topPx.toFixed(0)}px height=${extra.heightPx.toFixed(0)}px`);
+            }
+            if (OPTIONS.progressBar === 'blackwall') {
+                const targetDiv = document.getElementById('target-text');
+                const hiddenCount = targetDiv ? targetDiv.querySelectorAll('.char.blackwall-hidden').length : 0;
+                lines.push(`blackwall hidden chars: ${hiddenCount}`);
             }
         }
         if (!this.progressBarEnabled()) {
