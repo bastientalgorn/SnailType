@@ -250,6 +250,11 @@ main {
     color: #ffffff;
 }
 
+.target-text .char.blackwall-hidden {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
 .input-area {
     margin-bottom: 30px;
 }

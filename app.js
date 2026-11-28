@@ -673,6 +673,11 @@ class TypingTest {
         // requestAnimationFrame handle for the progress bar animation loop,
         // null when not running (before first keystroke, or test not active)
         this.progressRAF = null;
+        // Black wall mode: last computed "should be here" index, in fractional
+        // chars. Kept so renderTarget() (which rebuilds the DOM on every
+        // keystroke) can immediately re-hide the letters already passed,
+        // without waiting for the next animation frame.
+        this.blackWallIdx = 0;
         
         this.inputElement = document.getElementById('typing-input');
         this.resultsElement = document.getElementById('results');
@@ -809,14 +814,18 @@ class TypingTest {
         this.wordDelayCounts = {};
         this.stopProgressBar();
         this.hideProgressBar();
+        this.blackWallIdx = 0;
+        this.clearBlackWall();
         return true;
     }
 
-    // --- Progress bar (Cursor / Death wall) ---------------------------------
+    // --- Progress bar (Cursor / Black wall / Death wall) --------------------
     // Indicates where the user "should" be typing in order to reach the
     // mode's target WPM. Hidden entirely when the mode's progressBar option
-    // is 'none' or the target WPM is 0 (or less). The cursor only starts
-    // moving once the user presses their first keystroke.
+    // is 'none' or the target WPM is 0 (or less). Only starts moving once
+    // the user presses their first keystroke.
+    //   - 'cursor':    a yellow vertical line moves across the text.
+    //   - 'blackwall': letters at/behind that position disappear instead.
 
     hideProgressBar() {
         const el = document.getElementById('progress-cursor');
@@ -847,7 +856,8 @@ class TypingTest {
             return;
         }
         const el = document.getElementById('progress-cursor');
-        if (el) el.style.display = '';
+        // The Black wall style hides letters instead of showing a cursor line
+        if (el) el.style.display = OPTIONS.progressBar === 'blackwall' ? 'none' : '';
         const loop = () => {
             this.tickProgressBar();
             this.progressRAF = requestAnimationFrame(loop);
@@ -855,18 +865,16 @@ class TypingTest {
         this.progressRAF = requestAnimationFrame(loop);
     }
 
-    // Move the cursor to the position the user should have reached by now,
-    // based on elapsed time since the first keystroke and the mode's target
-    // WPM. Only the 'cursor' style is implemented so far.
+    // Move the cursor / wall to the position the user should have reached by
+    // now, based on elapsed time since the first keystroke and the mode's
+    // target WPM.
     tickProgressBar() {
         if (this.startTime === null) return;
         const mode = OPTIONS.progressBar;
-        if (mode !== 'cursor') return;
+        if (mode !== 'cursor' && mode !== 'blackwall') return;
 
-        const el = document.getElementById('progress-cursor');
-        const container = document.getElementById('test-display');
         const targetDiv = document.getElementById('target-text');
-        if (!el || !container || !targetDiv) return;
+        if (!targetDiv) return;
 
         const targetWpm = Number(OPTIONS.minWpm);
         const charsPerSecond = (targetWpm * 5) / 60;
@@ -880,28 +888,60 @@ class TypingTest {
         if (idx > maxIdx) idx = maxIdx;
         if (idx < 0) idx = 0;
 
-        const floorIdx = Math.floor(idx);
-        const frac = idx - floorIdx;
-        const r0 = chars[floorIdx].getBoundingClientRect();
-        const r1 = chars[Math.min(floorIdx + 1, maxIdx)].getBoundingClientRect();
-        const containerRect = container.getBoundingClientRect();
-
-        const left = r0.left + (r1.left - r0.left) * frac;
-        const top = r0.top - containerRect.top;
-        el.style.left = `${left - containerRect.left}px`;
-        el.style.top = `${top}px`;
-        el.style.height = `${r0.height}px`;
-
-        this.renderProgressBarDebug({
+        let debugExtra = {
             running: true,
             elapsedSeconds,
             charsPerSecond,
             idx,
-            numChars: chars.length,
-            leftPx: left - containerRect.left,
-            topPx: top,
-            heightPx: r0.height
+            numChars: chars.length
+        };
+
+        if (mode === 'cursor') {
+            const el = document.getElementById('progress-cursor');
+            const container = document.getElementById('test-display');
+            if (el && container) {
+                const floorIdx = Math.floor(idx);
+                const frac = idx - floorIdx;
+                const r0 = chars[floorIdx].getBoundingClientRect();
+                const r1 = chars[Math.min(floorIdx + 1, maxIdx)].getBoundingClientRect();
+                const containerRect = container.getBoundingClientRect();
+
+                const left = r0.left + (r1.left - r0.left) * frac;
+                const top = r0.top - containerRect.top;
+                el.style.left = `${left - containerRect.left}px`;
+                el.style.top = `${top}px`;
+                el.style.height = `${r0.height}px`;
+
+                debugExtra.leftPx = left - containerRect.left;
+                debugExtra.topPx = top;
+                debugExtra.heightPx = r0.height;
+            }
+        } else {
+            // Black wall: letters at/behind the "should be here" position vanish
+            this.blackWallIdx = idx;
+            this.applyBlackWall(chars);
+        }
+
+        this.renderProgressBarDebug(debugExtra);
+    }
+
+    // Hide every character up to (not including) the current blackWallIdx.
+    // `chars` can be passed in (already queried) to avoid re-querying the DOM.
+    applyBlackWall(chars) {
+        const targetDiv = document.getElementById('target-text');
+        if (!targetDiv) return;
+        const nodeList = chars || targetDiv.querySelectorAll('.char');
+        const hideCount = Math.floor(this.blackWallIdx || 0);
+        nodeList.forEach((el, i) => {
+            el.classList.toggle('blackwall-hidden', i < hideCount);
         });
+    }
+
+    // Remove all blackwall-hidden classes, e.g. when the test resets
+    clearBlackWall() {
+        const targetDiv = document.getElementById('target-text');
+        if (!targetDiv) return;
+        targetDiv.querySelectorAll('.blackwall-hidden').forEach(el => el.classList.remove('blackwall-hidden'));
     }
 
     // Render a live debug block showing the progress bar's config and
@@ -929,7 +969,9 @@ class TypingTest {
             lines.push(`elapsed: ${extra.elapsedSeconds.toFixed(2)}s`);
             lines.push(`charsPerSecond: ${extra.charsPerSecond.toFixed(2)}`);
             lines.push(`idx: ${extra.idx.toFixed(2)} / ${extra.numChars - 1}`);
-            lines.push(`position: left=${extra.leftPx.toFixed(0)}px top=${extra.topPx.toFixed(0)}px height=${extra.heightPx.toFixed(0)}px`);
+            if (extra.leftPx !== undefined) {
+                lines.push(`position: left=${extra.leftPx.toFixed(0)}px top=${extra.topPx.toFixed(0)}px height=${extra.heightPx.toFixed(0)}px`);
+            }
         }
         if (!this.progressBarEnabled()) {
             lines.push('(not shown: option is None, or target WPM is 0)');
@@ -1011,6 +1053,9 @@ class TypingTest {
 
     renderTarget() {
         displayTargetText(this.targetText, this.typedText, this.charEverWrong, this.getHintCounts());
+        if (OPTIONS.progressBar === 'blackwall' && this.startTime !== null) {
+            this.applyBlackWall();
+        }
     }
 
     // Render the keystroke log at the top of the debug panel.
@@ -1196,6 +1241,8 @@ class TypingTest {
         this.wordPaceLog = [];
         this.stopProgressBar();
         this.hideProgressBar();
+        this.blackWallIdx = 0;
+        this.clearBlackWall();
         
         this.inputElement.value = '';
         this.inputElement.disabled = false;
@@ -1361,6 +1408,7 @@ class TypingTest {
         this.inputElement.disabled = true;
         this.stopProgressBar();
         this.hideProgressBar();
+        this.clearBlackWall();
         
         // Ensure startTime is set (fallback to prevent undefined WPM)
         if (this.startTime === null) {

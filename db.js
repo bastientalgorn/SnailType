@@ -154,7 +154,7 @@ const OPTION_FIELDS = [
     { key: 'normalizeErrorByLength', type: 'boolean' },
     { key: 'recordStats', type: 'boolean' },
     { key: 'mixedModeCount', type: 'number', min: 0, max: 100 },
-    { key: 'progressBar', type: 'enum', values: ['none', 'cursor', 'deathwall'] }
+    { key: 'progressBar', type: 'enum', values: ['none', 'cursor', 'deathwall', 'blackwall'] }
 ];
 
 // Reference default options (first mode's options as fallback for any field)
