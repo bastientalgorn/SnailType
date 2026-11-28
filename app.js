@@ -1459,6 +1459,17 @@ class TypingTest {
         const errorPassed = OPTIONS.allowError || !hadErrors;
         const testPassed = wpmPassed && errorPassed;
 
+        // Keystroke accuracy: correct keystrokes (the length of the test
+        // string, since the final typed text always matches it exactly) over
+        // every non-backspace keystroke typed this test, including ones later
+        // corrected or from earlier failed attempts/retries. Not shown in Slow
+        // mode, which has its own per-rep timing/accuracy display.
+        const testIsSlowMode = OPTIONS.numWords === 1;
+        let totalKeystrokes = 0;
+        for (const bits of Object.values(this.charOutcomes)) totalKeystrokes += bits.length;
+        const accuracy = totalKeystrokes > 0 ? (this.targetText.length / totalKeystrokes) * 100 : 100;
+        const accuracyHtml = testIsSlowMode ? '' : `<div class="result-metric">${accuracy.toFixed(0)}% Accuracy</div>`;
+
         // Chords mode moves straight on after a success instead of waiting for Enter
         const autoAdvance = testPassed && ACTIVE_MODE_KEY === 'chords';
 
@@ -1468,6 +1479,7 @@ class TypingTest {
             this.resultsElement.innerHTML = `
                 <div class="result-metric">${wpm.toFixed(0)} WPM</div>
                 <div class="result-metric">${errorCount} Error${errorCount !== 1 ? 's' : ''}</div>
+                ${accuracyHtml}
                 <div class="result-status success-text">✓ Success</div>
                 <div class="result-next">${autoAdvance ? '' : 'Press Enter for next test'}</div>
             `;
@@ -1480,6 +1492,7 @@ class TypingTest {
             this.resultsElement.innerHTML = `
                 <div class="result-metric">${wpm.toFixed(0)} WPM</div>
                 <div class="result-metric">${errorCount} Error${errorCount !== 1 ? 's' : ''}</div>
+                ${accuracyHtml}
                 <div class="result-status retry-text">${statusText}</div>
                 <div class="result-next">Press Enter to ${this.attemptCount >= OPTIONS.maxTestRepeat ? 'continue' : 'retry'}</div>
             `;
