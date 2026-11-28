@@ -17,7 +17,7 @@ const OPTION_UI = {
     normalizeErrorByLength: { label: 'Normalize Error by Length', desc: 'Divide error rate by word length', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
     recordStats: { label: 'Record Stats', desc: 'Save this mode\'s results to your statistics. Turn off for pure practice modes.', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
     mixedModeCount: { label: 'Tests in Mixed Mode', desc: 'Number of tests of this mode when in Mixed super-mode (0 to skip)' },
-    progressBar: { label: 'Progress Bar', desc: 'Show a marker of where you should be typing to reach the target WPM (N/A for Slow)', choices: [{ value: 'none', text: 'None' }, { value: 'cursor', text: 'Cursor' }, { value: 'deathwall', text: 'Death wall' }, { value: 'blackwall', text: 'Black wall' }] }
+    progressBar: { label: 'Progress Bar', desc: 'Show a marker of where you should be typing to reach the target WPM (N/A for Slow)', choices: [{ value: 'none', text: 'None' }, { value: 'cursor', text: 'Cursor' }, { value: 'dot', text: 'Dot' }, { value: 'deathwall', text: 'Death wall' }, { value: 'blackwall', text: 'Black wall' }] }
 };
 
 // Build the modes table

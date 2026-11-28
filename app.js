@@ -819,17 +819,20 @@ class TypingTest {
         return true;
     }
 
-    // --- Progress bar (Cursor / Black wall / Death wall) --------------------
+    // --- Progress bar (Cursor / Dot / Black wall / Death wall) --------------
     // Indicates where the user "should" be typing in order to reach the
     // mode's target WPM. Hidden entirely when the mode's progressBar option
     // is 'none' or the target WPM is 0 (or less). Only starts moving once
     // the user presses their first keystroke.
     //   - 'cursor':    a yellow vertical line moves across the text.
+    //   - 'dot':       a yellow dot moves under the text.
     //   - 'blackwall': letters at/behind that position disappear instead.
 
     hideProgressBar() {
-        const el = document.getElementById('progress-cursor');
-        if (el) el.style.display = 'none';
+        const cursorEl = document.getElementById('progress-cursor');
+        if (cursorEl) cursorEl.style.display = 'none';
+        const dotEl = document.getElementById('progress-dot');
+        if (dotEl) dotEl.style.display = 'none';
     }
 
     stopProgressBar() {
@@ -855,9 +858,11 @@ class TypingTest {
             this.renderProgressBarDebug();
             return;
         }
-        const el = document.getElementById('progress-cursor');
-        // The Black wall style hides letters instead of showing a cursor line
-        if (el) el.style.display = OPTIONS.progressBar === 'blackwall' ? 'none' : '';
+        const mode = OPTIONS.progressBar;
+        const cursorEl = document.getElementById('progress-cursor');
+        const dotEl = document.getElementById('progress-dot');
+        if (cursorEl) cursorEl.style.display = mode === 'cursor' ? '' : 'none';
+        if (dotEl) dotEl.style.display = mode === 'dot' ? '' : 'none';
         const loop = () => {
             this.tickProgressBar();
             this.progressRAF = requestAnimationFrame(loop);
@@ -871,7 +876,7 @@ class TypingTest {
     tickProgressBar() {
         if (this.startTime === null) return;
         const mode = OPTIONS.progressBar;
-        if (mode !== 'cursor' && mode !== 'blackwall') return;
+        if (mode !== 'cursor' && mode !== 'dot' && mode !== 'blackwall') return;
 
         const targetDiv = document.getElementById('target-text');
         if (!targetDiv) return;
@@ -896,8 +901,8 @@ class TypingTest {
             numChars: chars.length
         };
 
-        if (mode === 'cursor') {
-            const el = document.getElementById('progress-cursor');
+        if (mode === 'cursor' || mode === 'dot') {
+            const el = document.getElementById(mode === 'cursor' ? 'progress-cursor' : 'progress-dot');
             const container = document.getElementById('test-display');
             if (el && container) {
                 const floorIdx = Math.floor(idx);
@@ -908,9 +913,18 @@ class TypingTest {
 
                 const left = r0.left + (r1.left - r0.left) * frac;
                 const top = r0.top - containerRect.top;
-                el.style.left = `${left - containerRect.left}px`;
-                el.style.top = `${top}px`;
-                el.style.height = `${r0.height}px`;
+
+                if (mode === 'cursor') {
+                    el.style.left = `${left - containerRect.left}px`;
+                    el.style.top = `${top}px`;
+                    el.style.height = `${r0.height}px`;
+                } else {
+                    // Dot: centred horizontally on the letter's position, just
+                    // beneath the baseline of the text.
+                    const dotSize = el.offsetWidth || 8;
+                    el.style.left = `${left - containerRect.left - dotSize / 2}px`;
+                    el.style.top = `${top + r0.height + 2}px`;
+                }
 
                 debugExtra.leftPx = left - containerRect.left;
                 debugExtra.topPx = top;

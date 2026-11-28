@@ -188,6 +188,19 @@ main {
     z-index: 2;
 }
 
+.progress-dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background-color: #ffd700;
+    box-shadow: 0 0 6px #ffd700;
+    pointer-events: none;
+    top: 0;
+    left: 0;
+    border-radius: 50%;
+    z-index: 2;
+}
+
 .target-text {
     font-size: 1.25rem;
     font-family: 'Courier New', monospace;
