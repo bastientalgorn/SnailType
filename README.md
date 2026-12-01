@@ -26,7 +26,7 @@ SnailType's goal is to help you improve your typing by keeping track of the word
 | **Slow** | One word at a time, typed in rhythm with a metronome that gradually speeds up. |
 | **Mixed** | Cycles automatically through the other modes. Each mode's "Tests in Mixed Mode" option sets how many tests it contributes per rotation (0 to skip it). |
 
-Every mode is fully configurable from the Options page — word length range, number of words, repetitions, target WPM, whether errors are allowed, and how words are selected.
+Every mode is fully configurable from the Options page — word length range, number of words, repetitions, target WPM, how errors are handled (continue / restart / new test), and how words are selected.
 
 ## Project Structure
 

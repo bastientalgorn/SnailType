@@ -8,6 +8,7 @@ const OPTION_UI = {
     repetition: { label: 'Repetitions', desc: 'How many times each word appears (N/A for Slow)' },
     minWpm: { label: 'Target WPM', desc: 'Target typing speed (for Slow: speed to reach before exiting)' },
     allowError: { label: 'Allow Errors', desc: 'Allow mistakes and still pass (N/A for Slow)', choices: [{ value: 'false', text: 'No' }, { value: 'true', text: 'Yes' }] },
+    onError: { label: 'On Error', desc: 'Behavior when an error is made: continue, restart same test, or start a new test', choices: [{ value: 'continue', text: 'Continue' }, { value: 'restart', text: 'Restart' }, { value: 'new-test', text: 'New test' }] },
     maxTestRepeat: { label: 'Max Repeats', desc: 'Max retry attempts (for Slow: max word repetitions before exiting)' },
     wpmReduction: { label: 'WPM Reduction', desc: 'WPM reduction per retry (N/A for Slow)' },
     useFrequency: { label: 'Use Word Frequency', desc: 'Prioritize common words based on frequency data', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
@@ -48,6 +49,9 @@ async function buildTable() {
 
     // Option rows
     for (const field of OPTION_FIELDS) {
+        // Legacy field kept in storage for backward compatibility only.
+        if (field.key === 'allowError') continue;
+
         const ui = OPTION_UI[field.key] || { label: field.key };
         const row = document.createElement('tr');
         const labelTd = document.createElement('td');
@@ -73,13 +77,14 @@ async function buildTable() {
             }
 
             // Slow mode: mark certain fields as N/A
-            if (key === 'slow' && ['repetition', 'allowError', 'wpmReduction', 'progressBar'].includes(field.key)) {
+            if (key === 'slow' && ['repetition', 'wpmReduction', 'progressBar'].includes(field.key)) {
                 td.textContent = 'N/A';
                 td.style.color = '#666';
                 td.style.textAlign = 'center';
                 row.appendChild(td);
                 continue;
-            }            if (field.type === 'number') {
+            }
+            if (field.type === 'number') {
                 const input = document.createElement('input');
                 input.type = 'number';
                 input.min = field.min;

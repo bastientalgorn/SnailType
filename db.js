@@ -13,6 +13,7 @@ const DEFAULT_MODES = {
             repetition: 1,
             minWpm: 0,
             allowError: true,
+            onError: 'continue',
             maxTestRepeat: 1,
             wpmReduction: 0,
             useFrequency: true,
@@ -34,6 +35,7 @@ const DEFAULT_MODES = {
             repetition: 1,
             minWpm: 0,
             allowError: true,
+            onError: 'continue',
             maxTestRepeat: 1,
             wpmReduction: 0,
             useFrequency: false,
@@ -55,6 +57,7 @@ const DEFAULT_MODES = {
             repetition: 3,
             minWpm: 60,
             allowError: false,
+            onError: 'restart',
             maxTestRepeat: 10,
             wpmReduction: 5,
             useFrequency: false,
@@ -76,6 +79,7 @@ const DEFAULT_MODES = {
             repetition: 10,
             minWpm: 80,
             allowError: false,
+            onError: 'restart',
             maxTestRepeat: 10,
             wpmReduction: 5,
             useFrequency: false,
@@ -97,6 +101,7 @@ const DEFAULT_MODES = {
             repetition: 1,
             minWpm: 200,
             allowError: false,
+            onError: 'restart',
             maxTestRepeat: 10,
             wpmReduction: 5,
             useFrequency: false,
@@ -118,6 +123,7 @@ const DEFAULT_MODES = {
             repetition: 1,
             minWpm: 40,
             allowError: false,
+            onError: 'restart',
             maxTestRepeat: 100,
             wpmReduction: 0,
             useFrequency: false,
@@ -145,6 +151,7 @@ const OPTION_FIELDS = [
     { key: 'repetition', type: 'number', min: 1, max: 1000 },
     { key: 'minWpm', type: 'number', min: 0, max: 500 },
     { key: 'allowError', type: 'boolean' },
+    { key: 'onError', type: 'enum', values: ['continue', 'restart', 'new-test'] },
     { key: 'maxTestRepeat', type: 'number', min: 1, max: 100 },
     { key: 'wpmReduction', type: 'number', min: 0, max: 1000 },
     { key: 'useFrequency', type: 'boolean' },
@@ -195,6 +202,16 @@ function sanitizeOptions(options) {
                 sanitized[field.key] = fallback;
             }
         }
+    }
+
+    // Legacy migration: if onError is missing/invalid, infer it from allowError.
+    // This preserves old behavior for modes saved before onError existed.
+    const rawOnError = options.onError;
+    const hasValidOnError = rawOnError === 'continue' || rawOnError === 'restart' || rawOnError === 'new-test';
+    if (!hasValidOnError) {
+        const rawAllowError = options.allowError;
+        const allowError = rawAllowError === true || rawAllowError === 'true';
+        sanitized.onError = allowError ? 'continue' : 'restart';
     }
 
     // Ensure min <= max word length

@@ -634,6 +634,14 @@ function formatKeyForLog(e) {
     return isPrintable ? e.key : `<${name}>`;
 }
 
+function getErrorAction(options) {
+    const action = options?.onError;
+    if (action === 'continue' || action === 'restart' || action === 'new-test') {
+        return action;
+    }
+    return options?.allowError ? 'continue' : 'restart';
+}
+
 // Run typing test
 class TypingTest {
     constructor() {
@@ -817,6 +825,146 @@ class TypingTest {
         this.blackWallIdx = 0;
         this.clearBlackWall();
         return true;
+    }
+
+    resetAttemptForRetry() {
+        this.typedText = '';
+        this.startTime = null;
+        this.charEverWrong = new Set();
+        this.keyLog = [];
+        this.lastKeystrokeTime = null;
+        this.lastKeystrokeChar = null;
+        this.wordStartTime = new Array(this.words.length).fill(null);
+        this.wordEndRecorded = new Array(this.words.length).fill(false);
+        this.wordPaceLog = [];
+        this.inputElement.value = '';
+        this.inputElement.disabled = false;
+        this.inputElement.focus();
+        this.resultsElement.innerHTML = '';
+        this.resultsElement.className = 'results';
+        this.renderTarget();
+        this.renderKeyLog();
+        this.renderWordPaceDebug();
+    }
+
+    getWordIndexForError(charIndex) {
+        if (!Number.isInteger(charIndex) || charIndex < 0) return -1;
+
+        // If the mismatch happened on a separator, attribute it to the
+        // preceding word (the one being closed).
+        let effectiveIndex = charIndex;
+        if (this.targetText[effectiveIndex] === ' ' && effectiveIndex > 0) {
+            effectiveIndex--;
+        }
+
+        let start = 0;
+        for (let wordIndex = 0; wordIndex < this.words.length; wordIndex++) {
+            const end = start + this.words[wordIndex].length - 1;
+            if (effectiveIndex >= start && effectiveIndex <= end) {
+                return wordIndex;
+            }
+            start = end + 2; // +1 moves past last char, +1 skips the separator
+        }
+
+        return -1;
+    }
+
+    async handleImmediateErrorAction(action, errorCharIndex) {
+        this.inputElement.disabled = true;
+        this.stopProgressBar();
+        this.hideProgressBar();
+        this.clearBlackWall();
+
+        const failedWordIndex = this.getWordIndexForError(errorCharIndex);
+        if (OPTIONS.recordStats !== false) {
+            try {
+                const words = [];
+                const results = [];
+
+                // Words fully completed before the failed word count as success.
+                if (failedWordIndex > 0) {
+                    for (let i = 0; i < failedWordIndex; i++) {
+                        words.push(this.words[i]);
+                        results.push(true);
+                    }
+                }
+
+                // The word containing the mismatch is recorded as a failure.
+                if (failedWordIndex >= 0 && failedWordIndex < this.words.length) {
+                    words.push(this.words[failedWordIndex]);
+                    results.push(false);
+                }
+
+                if (words.length > 0) {
+                    await updateWordStats(words, results);
+                    await displayWordStats(words, results);
+                }
+
+                await mergeCharStats(this.charOutcomes);
+            } catch (e) {
+                console.error('Failed to record interrupted word stats:', e);
+            }
+        }
+
+        // Keep pace data for words that were correctly closed before the error.
+        // The interrupted word has no completed pace sample and therefore is
+        // naturally absent from wordDelayCounts.
+        try {
+            await mergeWordDelays(this.wordDelayCounts);
+        } catch (e) {
+            console.error('Failed to record interrupted word delays:', e);
+        }
+
+        this.charOutcomes = {};
+        this.wordDelayCounts = {};
+
+        // Keep pair-delay behavior aligned with completeTest(): data typed
+        // before interruption is still useful rhythm information.
+        try {
+            await mergeCharPairDelays(this.pairDelayCounts);
+        } catch (e) {
+            console.error('Failed to record interrupted pair delays:', e);
+        }
+        this.pairDelayCounts = {};
+
+        const now = Date.now();
+        if (this.startTime === null) this.startTime = now;
+        const elapsedMinutes = Math.max((now - this.startTime) / 60000, 1 / 60000);
+        const wpm = (Math.max(this.typedText.length, 1) / 5) / elapsedMinutes;
+
+        const nextAttempt = this.attemptCount + 1;
+        const willStartNewTest = action === 'new-test' || nextAttempt >= OPTIONS.maxTestRepeat;
+        const nextText = willStartNewTest
+            ? 'Press Enter for new test'
+            : 'Press Enter to restart';
+
+        this.resultsElement.className = 'results retry';
+        this.resultsElement.innerHTML = `
+            <div class="result-metric">${wpm.toFixed(0)} WPM</div>
+            <div class="result-status retry-text">✗ Failed</div>
+            <div class="result-next">${nextText}</div>
+        `;
+
+        this.renderTarget();
+        this.renderWordPaceDebug();
+
+        const handleEnter = (e) => {
+            if (e.key !== 'Enter') return;
+            document.removeEventListener('keydown', handleEnter);
+
+            this.attemptCount = nextAttempt;
+
+            // Keep hint accumulation aligned with regular retry flow.
+            TypingTest.mergeErrorCounts(this.wordErrorCounts, this.collectAttemptErrorCounts());
+
+            if (willStartNewTest) {
+                this.nextTest();
+            } else {
+                this.resetAttemptForRetry();
+            }
+        };
+
+        document.addEventListener('keydown', handleEnter);
     }
 
     // --- Progress bar (Cursor / Dot / Black wall / Death wall) --------------
@@ -1421,6 +1569,12 @@ class TypingTest {
             if (!isCorrect) {
                 this.charEverWrong.add(currentIndex);
                 addMistypedChar(this.targetText[currentIndex]);
+
+                const errorAction = getErrorAction(OPTIONS);
+                if (errorAction === 'restart' || errorAction === 'new-test') {
+                    this.handleImmediateErrorAction(errorAction, currentIndex);
+                    return;
+                }
             }
         }
         
@@ -1470,7 +1624,8 @@ class TypingTest {
         const errorCount = wordResults.filter(r => !r).length;
         const wpmRounded = Math.round(wpm);
         const wpmPassed = this.currentWpmThreshold === null || this.currentWpmThreshold === 0 || wpmRounded >= this.currentWpmThreshold;
-        const errorPassed = OPTIONS.allowError || !hadErrors;
+        const errorAction = getErrorAction(OPTIONS);
+        const errorPassed = !hadErrors || errorAction === 'continue';
         const testPassed = wpmPassed && errorPassed;
 
         // Keystroke accuracy: correct keystrokes (the length of the test
@@ -1503,12 +1658,18 @@ class TypingTest {
             if (!wpmPassed) {
                 statusText += ` (need ${this.currentWpmThreshold.toFixed(0)} WPM)`;
             }
+            let nextText = this.attemptCount >= OPTIONS.maxTestRepeat ? 'Press Enter to continue' : 'Press Enter to retry';
+            if (hadErrors && errorAction === 'restart') {
+                nextText = this.attemptCount >= OPTIONS.maxTestRepeat ? 'Press Enter for new test' : 'Press Enter to restart';
+            } else if (hadErrors && errorAction === 'new-test') {
+                nextText = 'Press Enter for new test';
+            }
             this.resultsElement.innerHTML = `
                 <div class="result-metric">${wpm.toFixed(0)} WPM</div>
                 <div class="result-metric">${errorCount} Error${errorCount !== 1 ? 's' : ''}</div>
                 ${accuracyHtml}
                 <div class="result-status retry-text">${statusText}</div>
-                <div class="result-next">Press Enter to ${this.attemptCount >= OPTIONS.maxTestRepeat ? 'continue' : 'retry'}</div>
+                <div class="result-next">${nextText}</div>
             `;
         }
         
@@ -1557,41 +1718,13 @@ class TypingTest {
         this.pairDelayCounts = {};
         this.wordDelayCounts = {};
         
-        // Check if slow mode (numWords = 1)
-        const isSlowMode = OPTIONS.numWords === 1;
+        const newTestOnError = hadErrors && errorAction === 'new-test';
         
         if (autoAdvance) {
             // Chords mode: show the success briefly, then start the next test
             setTimeout(() => this.nextTest(), 300);
-        } else if (isSlowMode && !testPassed && this.attemptCount < OPTIONS.maxTestRepeat) {
-            // Slow mode: auto-retry without Enter key
-            this.attemptCount++;
-            
-            // Brief delay before resetting
-            setTimeout(() => {
-                // Fold this attempt's mistakes into the hint totals first:
-                // collecting depends on typedText/charEverWrong, cleared below.
-                TypingTest.mergeErrorCounts(this.wordErrorCounts, this.collectAttemptErrorCounts());
-                this.typedText = '';
-                this.startTime = null;
-                this.charEverWrong = new Set();
-                this.keyLog = [];
-                this.lastKeystrokeTime = null;
-                this.lastKeystrokeChar = null;
-                this.wordStartTime = new Array(this.words.length).fill(null);
-                this.wordEndRecorded = new Array(this.words.length).fill(false);
-                this.wordPaceLog = [];
-                this.inputElement.value = '';
-                this.inputElement.disabled = false;
-                this.inputElement.focus();
-                this.resultsElement.innerHTML = '';
-                this.resultsElement.className = 'results';
-                this.renderTarget();
-                this.renderKeyLog();
-                this.renderWordPaceDebug();
-            }, 300);
         } else {
-            // Normal mode or test passed: wait for Enter key to proceed
+            // Wait for Enter key to proceed
             const handleEnter = (e) => {
                 if (e.key === 'Enter') {
                     document.removeEventListener('keydown', handleEnter);
@@ -1601,7 +1734,7 @@ class TypingTest {
                     } else {
                         this.attemptCount++;
                         
-                        if (this.attemptCount >= OPTIONS.maxTestRepeat) {
+                        if (newTestOnError || this.attemptCount >= OPTIONS.maxTestRepeat) {
                             this.nextTest();
                         } else {
                             // Progressive difficulty
@@ -1613,23 +1746,7 @@ class TypingTest {
                             // Fold this attempt's mistakes into the hint totals
                             // before the state they depend on is cleared.
                             TypingTest.mergeErrorCounts(this.wordErrorCounts, this.collectAttemptErrorCounts());
-                            this.typedText = '';
-                            this.startTime = null;
-                            this.charEverWrong = new Set();
-                            this.keyLog = [];
-                            this.lastKeystrokeTime = null;
-                            this.lastKeystrokeChar = null;
-                            this.wordStartTime = new Array(this.words.length).fill(null);
-                            this.wordEndRecorded = new Array(this.words.length).fill(false);
-                            this.wordPaceLog = [];
-                            this.inputElement.value = '';
-                            this.inputElement.disabled = false;
-                            this.inputElement.focus();
-                            this.resultsElement.innerHTML = '';
-                            this.resultsElement.className = 'results';
-                            this.renderTarget();
-                            this.renderKeyLog();
-                            this.renderWordPaceDebug();
+                            this.resetAttemptForRetry();
                         }
                     }
                 }
@@ -1744,6 +1861,7 @@ function stopMixedMode() {
 
 function enterSlowMode(word) {
     isSlowModeActive = true;
+    const currentWord = word;
 
     // Hide normal test UI
     const testDisplay = document.getElementById('test-display');
@@ -1777,14 +1895,30 @@ function enterSlowMode(word) {
     if (timingDisplay) timingDisplay.innerHTML = '';
 
     currentSlowCleanup = initSlowMode({
-        word: word,
+        word: currentWord,
         initialWpm: 12,
         targetWpm: 50,
+        onError: getErrorAction(OPTIONS),
         ballId: 'ball',
         wordDisplayId: 'wordDisplay',
         statusId: 'slowStatus',
         counterId: 'slowCounter',
         timingDisplayId: 'timingDisplay',
+        onErrorAction: async ({ action }) => {
+            if (action === 'restart') {
+                enterSlowMode(currentWord);
+                return;
+            }
+
+            if (isMixedModeActive) {
+                advanceMixed();
+                return;
+            }
+
+            let words = await selectWordsToPractice(1, OPTIONS.minWordLength, OPTIONS.maxWordLength);
+            const nextWord = (words[0] || 'company').toLowerCase();
+            enterSlowMode(nextWord);
+        },
         onComplete: (result) => {
             console.log('Slow mode completed!', result);
             const slowStatus = document.getElementById('slowStatus');

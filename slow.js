@@ -8,6 +8,9 @@ export function initSlowMode(config = {}) {
     const TARGET_WPM = config.targetWpm || 30;
     const WPM_MIN = 6;
     const WPM_STEP = 2;
+    const ERROR_ACTION = ['continue', 'restart', 'new-test'].includes(config.onError)
+        ? config.onError
+        : 'continue';
 
     // Single source of truth for speed
     let wpm = config.initialWpm || 12;
@@ -28,6 +31,15 @@ export function initSlowMode(config = {}) {
     let ballJumpStartTime = 0;
     let performanceCounter = 0;
     let letterTimings = [];
+
+    function stopMode() {
+        if (animationFrameId !== null) {
+            cancelAnimationFrame(animationFrameId);
+            animationFrameId = null;
+        }
+        document.removeEventListener('keydown', handleKeyPress);
+        isActive = false;
+    }
     
     // DOM element IDs (can be customized via config)
     const ballId = config.ballId || 'ball';
@@ -207,9 +219,16 @@ export function initSlowMode(config = {}) {
                     status.textContent = 'Wrong letter! Expected: ' + expectedKey.toUpperCase();
                     status.className = 'status error';
                 }
-                
-                performanceCounter -= 2;
-                updateTimingDisplay();
+
+                if (ERROR_ACTION === 'continue') {
+                    performanceCounter -= 2;
+                    updateTimingDisplay();
+                } else {
+                    stopMode();
+                    if (config.onErrorAction) {
+                        config.onErrorAction({ action: ERROR_ACTION, reason: 'wrong-letter', word: WORD });
+                    }
+                }
             }
             return;
         }
@@ -250,9 +269,16 @@ export function initSlowMode(config = {}) {
                 status.textContent = 'Too early! Wait for the beat.';
                 status.className = 'status error';
             }
-            
-            performanceCounter -= 2;
-            updateTimingDisplay();
+
+            if (ERROR_ACTION === 'continue') {
+                performanceCounter -= 2;
+                updateTimingDisplay();
+            } else {
+                stopMode();
+                if (config.onErrorAction) {
+                    config.onErrorAction({ action: ERROR_ACTION, reason: 'too-early', word: WORD });
+                }
+            }
             return;
         }
         
@@ -280,8 +306,7 @@ export function initSlowMode(config = {}) {
             updateCounter();
             
             if (wpm >= TARGET_WPM) {
-                isActive = false;
-                cancelAnimationFrame(animationFrameId);
+                stopMode();
                 if (status) {
                     status.textContent = `🎉 Target ${TARGET_WPM} WPM Reached!`;
                     status.className = 'status success';
@@ -319,10 +344,6 @@ export function initSlowMode(config = {}) {
     
     // Return cleanup function
     return function cleanup() {
-        document.removeEventListener('keydown', handleKeyPress);
-        if (animationFrameId) {
-            cancelAnimationFrame(animationFrameId);
-        }
-        isActive = false;
+        stopMode();
     };
 }
