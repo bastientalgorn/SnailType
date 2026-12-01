@@ -381,6 +381,52 @@ async function clearAllData() {
     });
 }
 
+// Fit a shared Beta(alpha, beta) prior over word fail-rates using the
+// method-of-moments empirical Bayes estimator (see beta_binomial_empirical_bayes.md).
+// Kept as a local copy so stats.js stays self-contained (it doesn't import db.js).
+function computeBetaPrior(statsList) {
+    const entries = (statsList || []).filter(s => (s.successes + s.failures) > 0);
+    const m = entries.length;
+
+    if (m === 0) return { mu: 0, theta: 0 };
+
+    let sumK = 0;
+    let sumN = 0;
+    for (const e of entries) {
+        sumK += e.failures;
+        sumN += e.successes + e.failures;
+    }
+    const mu = sumN > 0 ? sumK / sumN : 0;
+
+    if (m === 1) return { mu, theta: 0 };
+
+    const phats = entries.map(e => e.failures / (e.successes + e.failures));
+    const pbar = phats.reduce((a, b) => a + b, 0) / m;
+    const s2 = phats.reduce((acc, p) => acc + (p - pbar) ** 2, 0) / (m - 1);
+
+    const avgInvN = entries.reduce((acc, e) => acc + 1 / (e.successes + e.failures), 0) / m;
+    const varP = s2 - mu * (1 - mu) * avgInvN;
+
+    let theta;
+    if (!(varP > 0) || mu <= 0 || mu >= 1) {
+        theta = Infinity;
+    } else {
+        theta = mu * (1 - mu) / varP - 1;
+        if (!Number.isFinite(theta) || theta < 0) theta = Infinity;
+    }
+
+    return { mu, theta };
+}
+
+// Posterior expected fail rate for one word, given a prior from computeBetaPrior().
+function bayesianFailRate(successes, failures, prior) {
+    const n = successes + failures;
+    const { mu, theta } = prior || { mu: 0, theta: 0 };
+    if (!Number.isFinite(theta)) return mu;
+    if (theta + n === 0) return mu;
+    return (theta * mu + failures) / (theta + n);
+}
+
 // Display all words statistics table
 async function displayWordTable() {
     const wordStats = await getWordStats();
@@ -408,6 +454,14 @@ async function displayWordTable() {
     
     // Calculate statistics for all words
     const wordData = [];
+
+    // Fit the shared Beta prior once across every word that has data, so the
+    // Bayesian column can be shown alongside the raw empirical rate.
+    const allCounts = Object.values(wordStats).map(bitfield => {
+        const { successes, failures } = parseBitfield(bitfield);
+        return { successes, failures };
+    });
+    const bayesPrior = computeBetaPrior(allCounts);
     
     for (const [word, bitfield] of Object.entries(wordStats)) {
         const { successes, failures, total: totalAttempts } = parseBitfield(bitfield);
@@ -415,6 +469,7 @@ async function displayWordTable() {
 
         if (totalAttempts > 0) {
             const probaFail = (failures / totalAttempts) * 100;
+            const probaFailBayes = bayesianFailRate(successes, failures, bayesPrior) * 100;
             const probaFailFreq = probaFail * frequency;
 
             const bins = delayBinsByLowerWord[word.toLowerCase()];
@@ -442,6 +497,7 @@ async function displayWordTable() {
                 failure: failures,
                 frequency,
                 probaFail,
+                probaFailBayes,
                 probaFailFreq,
                 avgDelay,
                 wpm
@@ -487,6 +543,7 @@ async function displayWordTable() {
             { key: 'failure', label: 'Fail' },
             { key: 'frequency', label: 'Frequency' },
             { key: 'probaFail', label: 'Proba Fail (%)' },
+            { key: 'probaFailBayes', label: 'Proba Fail Bayesian (%)' },
             { key: 'probaFailFreq', label: 'Proba Fail × Frequency' },
             { key: 'avgDelay', label: 'Avg Delay (ms)' },
             { key: 'wpm', label: 'WPM' }
@@ -555,6 +612,10 @@ async function displayWordTable() {
             const probaFailCell = document.createElement('td');
             probaFailCell.textContent = item.probaFail.toFixed(2);
             row.appendChild(probaFailCell);
+            
+            const probaFailBayesCell = document.createElement('td');
+            probaFailBayesCell.textContent = item.probaFailBayes.toFixed(2);
+            row.appendChild(probaFailBayesCell);
             
             const probaFailFreqCell = document.createElement('td');
             probaFailFreqCell.textContent = item.probaFailFreq.toExponential(2);

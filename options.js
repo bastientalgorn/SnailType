@@ -13,6 +13,7 @@ const OPTION_UI = {
     wpmReduction: { label: 'WPM Reduction', desc: 'WPM reduction per retry (N/A for Slow)' },
     useFrequency: { label: 'Use Word Frequency', desc: 'Prioritize common words based on frequency data', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
     useErrorRate: { label: 'Use Error Rate', desc: 'Focus on words with higher error rates', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
+    errorRateMethod: { label: 'Error Rate Method', desc: 'How word fail rate is estimated: raw empirical ratio, or Bayesian shrinkage toward the global average', choices: [{ value: 'empirical', text: 'Empirical' }, { value: 'bayesian', text: 'Bayesian' }] },
     favorNewWords: { label: 'Favor New Words', desc: 'Prioritize words you haven\'t practiced yet', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },
     capitalize: { label: 'Capitalize', desc: 'Word capitalization', choices: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes' }, { value: 'random', text: 'Random' }] },
     normalizeErrorByLength: { label: 'Normalize Error by Length', desc: 'Divide error rate by word length', choices: [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }] },

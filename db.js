@@ -18,6 +18,7 @@ const DEFAULT_MODES = {
             wpmReduction: 0,
             useFrequency: true,
             useErrorRate: false,
+            errorRateMethod: 'empirical',
             favorNewWords: false,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -40,6 +41,7 @@ const DEFAULT_MODES = {
             wpmReduction: 0,
             useFrequency: false,
             useErrorRate: false,
+            errorRateMethod: 'empirical',
             favorNewWords: true,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -62,6 +64,7 @@ const DEFAULT_MODES = {
             wpmReduction: 5,
             useFrequency: false,
             useErrorRate: true,
+            errorRateMethod: 'empirical',
             favorNewWords: false,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -84,6 +87,7 @@ const DEFAULT_MODES = {
             wpmReduction: 5,
             useFrequency: false,
             useErrorRate: true,
+            errorRateMethod: 'empirical',
             favorNewWords: false,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -106,6 +110,7 @@ const DEFAULT_MODES = {
             wpmReduction: 5,
             useFrequency: false,
             useErrorRate: false,
+            errorRateMethod: 'empirical',
             favorNewWords: false,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -128,6 +133,7 @@ const DEFAULT_MODES = {
             wpmReduction: 0,
             useFrequency: false,
             useErrorRate: true,
+            errorRateMethod: 'empirical',
             favorNewWords: false,
             capitalize: 'no',
             normalizeErrorByLength: false,
@@ -156,6 +162,7 @@ const OPTION_FIELDS = [
     { key: 'wpmReduction', type: 'number', min: 0, max: 1000 },
     { key: 'useFrequency', type: 'boolean' },
     { key: 'useErrorRate', type: 'boolean' },
+    { key: 'errorRateMethod', type: 'enum', values: ['empirical', 'bayesian'] },
     { key: 'favorNewWords', type: 'boolean' },
     { key: 'capitalize', type: 'enum', values: ['no', 'yes', 'random'] },
     { key: 'normalizeErrorByLength', type: 'boolean' },
@@ -620,4 +627,82 @@ async function saveKeymap(keymap) {
     await saveSetting('keymap', sanitizeKeymap(keymap));
 }
 
-export { initDB, db, getSetting, saveSetting, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedTargetedCount, saveMixedTargetedCount, loadMixedProgress, saveMixedProgress, loadSprintRuns, addSprintRun, clearSprintRuns, CHAR_PAIR_BIN_SIZE, CHAR_PAIR_BIN_COUNT, delayToBinIndex, loadCharPairDelays, mergeCharPairDelays, clearCharPairDelays, loadWordDelays, mergeWordDelays, clearWordDelays, loadKeymap, saveKeymap, sanitizeKeymap, findMissingLetters, sanitizeOptions, sanitizeModes, DEFAULT_MODES, DEFAULT_MIXED_TARGETED_COUNT, DEFAULT_KEYMAP, KEYMAP_ROWS, KEYMAP_COLS, OPTION_FIELDS };
+// --- Error rate estimation ---------------------------------------------------
+// Two ways to estimate how often a word is mistyped:
+//   - 'empirical': raw failures / attempts (0 when never attempted)
+//   - 'bayesian' : shrunk toward a shared prior fitted across every word's
+//                  stats, following the Beta-Binomial empirical Bayes method
+//                  described in beta_binomial_empirical_bayes.md
+//
+// computeBetaPrior() fits the shared prior {mu, theta} once from a list of
+// {successes, failures} records (one per word). getFailRate() then applies
+// either method to a single word's stats using that prior.
+
+// Fit a shared Beta(alpha, beta) prior over word fail-rates using the
+// method-of-moments empirical Bayes estimator (see the .md for the derivation).
+function computeBetaPrior(statsList) {
+    const entries = (statsList || []).filter(s => (s.successes + s.failures) > 0);
+    const m = entries.length;
+
+    if (m === 0) {
+        // No data anywhere: nothing to shrink toward.
+        return { mu: 0, theta: 0 };
+    }
+
+    let sumK = 0;
+    let sumN = 0;
+    for (const e of entries) {
+        sumK += e.failures;
+        sumN += e.successes + e.failures;
+    }
+    const mu = sumN > 0 ? sumK / sumN : 0;
+
+    if (m === 1) {
+        // Can't estimate between-word variance from a single word.
+        return { mu, theta: 0 };
+    }
+
+    const phats = entries.map(e => e.failures / (e.successes + e.failures));
+    const pbar = phats.reduce((a, b) => a + b, 0) / m;
+    const s2 = phats.reduce((acc, p) => acc + (p - pbar) ** 2, 0) / (m - 1);
+
+    const avgInvN = entries.reduce((acc, e) => acc + 1 / (e.successes + e.failures), 0) / m;
+    const varP = s2 - mu * (1 - mu) * avgInvN;
+
+    let theta;
+    if (!(varP > 0) || mu <= 0 || mu >= 1) {
+        // Estimated between-word variance collapsed to (or below) pure
+        // sampling noise: treat every word as sharing one true rate.
+        theta = Infinity;
+    } else {
+        theta = mu * (1 - mu) / varP - 1;
+        if (!Number.isFinite(theta) || theta < 0) theta = Infinity;
+    }
+
+    return { mu, theta };
+}
+
+// Posterior expected fail rate for one word, given a prior fitted by
+// computeBetaPrior().
+function bayesianFailRate(stats, prior) {
+    const n = stats.successes + stats.failures;
+    const { mu, theta } = prior || { mu: 0, theta: 0 };
+
+    if (!Number.isFinite(theta)) return mu;
+    if (theta + n === 0) return mu;
+    return (theta * mu + stats.failures) / (theta + n);
+}
+
+// Single entry point used everywhere a word's fail rate is needed, so the
+// practice-selection logic and the stats page always agree on the number.
+//   - method: 'empirical' or 'bayesian'
+//   - prior: required for 'bayesian' (see computeBetaPrior())
+function getFailRate(stats, method, prior) {
+    if (method === 'bayesian' && prior) {
+        return bayesianFailRate(stats, prior);
+    }
+    const n = stats.successes + stats.failures;
+    return n > 0 ? stats.failures / n : 0;
+}
+
+export { initDB, db, getSetting, saveSetting, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedTargetedCount, saveMixedTargetedCount, loadMixedProgress, saveMixedProgress, loadSprintRuns, addSprintRun, clearSprintRuns, CHAR_PAIR_BIN_SIZE, CHAR_PAIR_BIN_COUNT, delayToBinIndex, loadCharPairDelays, mergeCharPairDelays, clearCharPairDelays, loadWordDelays, mergeWordDelays, clearWordDelays, loadKeymap, saveKeymap, sanitizeKeymap, findMissingLetters, sanitizeOptions, sanitizeModes, computeBetaPrior, bayesianFailRate, getFailRate, DEFAULT_MODES, DEFAULT_MIXED_TARGETED_COUNT, DEFAULT_KEYMAP, KEYMAP_ROWS, KEYMAP_COLS, OPTION_FIELDS };

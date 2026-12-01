@@ -1,5 +1,5 @@
 import { WORDS } from './words.js';
-import { initDB, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedProgress, saveMixedProgress, loadKeymap, addSprintRun, CHAR_PAIR_BIN_COUNT, delayToBinIndex, mergeCharPairDelays, mergeWordDelays, DEFAULT_MODES, DEFAULT_KEYMAP } from './db.js';
+import { initDB, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedProgress, saveMixedProgress, loadKeymap, addSprintRun, CHAR_PAIR_BIN_COUNT, delayToBinIndex, mergeCharPairDelays, mergeWordDelays, DEFAULT_MODES, DEFAULT_KEYMAP, computeBetaPrior, getFailRate } from './db.js';
 import { initSlowMode } from './slow.js';
 
 // Get current options (will be set after DB init)
@@ -219,18 +219,14 @@ async function mergeCharStats(outcomes) {
 // Calculate word interest score based on options and word stats.
 // `randomize` is disabled by the debug panel so it can show the deterministic
 // score (the random factor would differ from the one used during selection).
-function getWordInterest(options, word, stats, randomize = true) {
+function getWordInterest(options, word, stats, randomize = true, prior = null) {
     const success = stats.successes;
     const failure = stats.failures;
     
     let p = 1;
     
     if (options.useErrorRate) {
-        if (failure == 0 && success == 0) {
-            p = 0;
-        } else {
-            p = p * failure / (success + failure);
-        }
+        p = p * getFailRate(stats, options.errorRateMethod, prior);
     }
     
     // Boost score for words never practiced
@@ -395,13 +391,18 @@ async function selectWordsToPractice(n, minLength, maxLength) {
     // same finger for two consecutive keys.
     const chordsOnly = ACTIVE_MODE_KEY === 'chords';
 
+    // Fit the shared Beta prior once per selection, from every word with data.
+    const prior = OPTIONS.useErrorRate && OPTIONS.errorRateMethod === 'bayesian'
+        ? computeBetaPrior(Object.values(wordStats))
+        : null;
+
     for (const word of Object.keys(WORDS)) {
         if (minLength !== null && minLength > 0 && word.length < minLength) continue;
         if (maxLength !== null && maxLength > 0 && word.length > maxLength) continue;
         if (chordsOnly && !isEligibleForChords(word)) continue;
         
         const stats = wordStats[word.toLowerCase()] || { successes: 0, failures: 0 };
-        const p = getWordInterest(OPTIONS, word, stats);
+        const p = getWordInterest(OPTIONS, word, stats, true, prior);
         
         wordSuccessProba.push({ word, p });
     }
@@ -1336,12 +1337,14 @@ class TypingTest {
         const uniqueWords = [...new Set(this.words.map(w => w.toLowerCase()))];
 
         lines.push('=== WORDS ===');
+        const bayesPrior = computeBetaPrior(Object.values(wordStats));
         const rows = uniqueWords.map(word => {
             const stats = wordStats[word] || { successes: 0, failures: 0 };
             const n = stats.successes + stats.failures;
-            const errRate = n > 0 ? stats.failures / n : null;
+            const errRateEmp = n > 0 ? stats.failures / n : null;
+            const errRateBayes = getFailRate(stats, 'bayesian', bayesPrior);
             const freq = WORDS[word];
-            const interest = getWordInterest(OPTIONS, word, stats, false);
+            const interest = getWordInterest(OPTIONS, word, stats, false, bayesPrior);
 
             return [
                 word,
@@ -1350,16 +1353,17 @@ class TypingTest {
                 String(stats.successes),
                 String(stats.failures),
                 String(n),
-                errRate === null ? '-' : (errRate * 100).toFixed(0) + '%',
+                errRateEmp === null ? '-' : (errRateEmp * 100).toFixed(0) + '%',
+                (errRateBayes * 100).toFixed(0) + '%',
                 freq === undefined ? '-' : freq.toExponential(1),
                 interest.toExponential(2)
             ];
         });
 
         lines.push(...formatTable(
-            ['word', 'len', 'fing', 'ok', 'err', 'n', 'err%', 'freq', 'interest'],
+            ['word', 'len', 'fing', 'ok', 'err', 'n', 'err%', 'bayes%', 'freq', 'interest'],
             rows,
-            [1, 2, 3, 4, 5, 6, 7, 8]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9]
         ));
         lines.push('');
         
