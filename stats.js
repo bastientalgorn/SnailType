@@ -405,7 +405,12 @@ function computeBetaPrior(statsList) {
     const s2 = phats.reduce((acc, p) => acc + (p - pbar) ** 2, 0) / (m - 1);
 
     const avgInvN = entries.reduce((acc, e) => acc + 1 / (e.successes + e.failures), 0) / m;
-    const varP = s2 - mu * (1 - mu) * avgInvN;
+    let varP = s2 - mu * (1 - mu) * avgInvN;
+
+    // Same fallback as db.js: with tiny per-word sample sizes the noise
+    // correction often overshoots and goes negative, which would otherwise
+    // force every word's estimate to collapse to the exact global mean.
+    if (!(varP > 0)) varP = s2;
 
     let theta;
     if (!(varP > 0) || mu <= 0 || mu >= 1) {

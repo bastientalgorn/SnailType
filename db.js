@@ -667,12 +667,20 @@ function computeBetaPrior(statsList) {
     const s2 = phats.reduce((acc, p) => acc + (p - pbar) ** 2, 0) / (m - 1);
 
     const avgInvN = entries.reduce((acc, e) => acc + 1 / (e.successes + e.failures), 0) / m;
-    const varP = s2 - mu * (1 - mu) * avgInvN;
+    let varP = s2 - mu * (1 - mu) * avgInvN;
+
+    // With small per-word sample sizes, the sampling-noise correction often
+    // overshoots and pushes the estimate below zero. Treating that as "zero
+    // between-word variance" would make theta infinite, collapsing every
+    // word's estimate to the exact same global mean. Instead fall back to
+    // the uncorrected (raw) variance, which still lets words with very
+    // different empirical rates pull apart from each other.
+    if (!(varP > 0)) varP = s2;
 
     let theta;
     if (!(varP > 0) || mu <= 0 || mu >= 1) {
-        // Estimated between-word variance collapsed to (or below) pure
-        // sampling noise: treat every word as sharing one true rate.
+        // Still no measurable spread between words: everyone really does
+        // seem to share one true rate.
         theta = Infinity;
     } else {
         theta = mu * (1 - mu) / varP - 1;
