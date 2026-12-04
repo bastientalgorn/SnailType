@@ -364,6 +364,24 @@ async function downloadErrorSamples() {
     URL.revokeObjectURL(url);
 }
 
+// Delete every stored error sample, without touching any other stats.
+async function clearErrorSamples() {
+    if (!confirm('Are you sure you want to clear all error samples? This action cannot be undone.')) {
+        return;
+    }
+
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(['errorSamples'], 'readwrite');
+        transaction.objectStore('errorSamples').clear();
+
+        transaction.oncomplete = () => {
+            alert('Error samples have been cleared!');
+            resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+    });
+}
+
 async function exportData() {
     const wordStats = await getWordStats();
     const mistypedChars = await getMistypedChars();
@@ -1340,6 +1358,7 @@ async function init() {
     // Setup export button
     document.getElementById('export-btn').addEventListener('click', exportData);
     document.getElementById('export-errors-btn').addEventListener('click', downloadErrorSamples);
+    document.getElementById('clear-errors-btn').addEventListener('click', clearErrorSamples);
     
     // Setup clear button
     document.getElementById('clear-btn').addEventListener('click', clearAllData);
