@@ -925,8 +925,9 @@ class TypingTest {
             document.removeEventListener('keydown', captureListener);
             this.pendingErrorFinalize = null;
 
-            const keys = this.errorKeyBuffer.map(entry => ({ ...entry }));
-            addErrorSample({ word, keys, timestamp: Date.now() }).catch(e =>
+            const keys = this.errorKeyBuffer.map(entry => entry.key);
+            const t = this.errorKeyBuffer.map(entry => entry.t);
+            addErrorSample({ word, keys, t }).catch(e =>
                 console.error('Failed to save error sample:', e)
             );
         };

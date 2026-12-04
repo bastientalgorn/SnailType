@@ -1,6 +1,6 @@
 // IndexedDB setup
 const DB_NAME = 'TypingTestDB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 let db;
 
 // Initialize IndexedDB
@@ -29,8 +29,12 @@ async function initDB() {
                 db.createObjectStore('settings', { keyPath: 'key' });
             }
 
+            // See db.js's initDB() for why this store is recreated on upgrade.
+            if (event.oldVersion < 4 && db.objectStoreNames.contains('errorSamples')) {
+                db.deleteObjectStore('errorSamples');
+            }
             if (!db.objectStoreNames.contains('errorSamples')) {
-                db.createObjectStore('errorSamples', { keyPath: 'id', autoIncrement: true });
+                db.createObjectStore('errorSamples', { autoIncrement: true });
             }
         };
     });

@@ -1,6 +1,6 @@
 // Shared IndexedDB setup
 const DB_NAME = 'TypingTestDB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 let db;
 
 const DEFAULT_MODES = {
@@ -311,8 +311,15 @@ async function initDB() {
                 database.createObjectStore('settings', { keyPath: 'key' });
             }
 
+            // errorSamples switched from keyPath:'id' (v3) to out-of-line
+            // auto-increment keys (v4); drop and recreate so the old schema
+            // doesn't linger. Any samples collected under v3 are lost, which
+            // is fine since this is short-lived collected-for-analysis data.
+            if (event.oldVersion < 4 && database.objectStoreNames.contains('errorSamples')) {
+                database.deleteObjectStore('errorSamples');
+            }
             if (!database.objectStoreNames.contains('errorSamples')) {
-                database.createObjectStore('errorSamples', { keyPath: 'id', autoIncrement: true });
+                database.createObjectStore('errorSamples', { autoIncrement: true });
             }
         };
     });
@@ -721,10 +728,11 @@ function getFailRate(stats, method, prior) {
 // Raw keystroke capture around typing errors (only recorded when the
 // "On Error" mode option is 'restart' or 'new-test'), used for later offline
 // analysis of mistake patterns (swapped letters, near-simultaneous presses,
-// etc.). Each sample is { word, keys: [{key, t}], timestamp }, where `keys`
-// is the raw key log (see formatKeyForLog in app.js) starting at the space
-// before the mistyped word (or the very first character, if it's the first
-// word of the test), through the error itself and up to 300ms afterward.
+// etc.). Each sample is { word, keys, t }, where `keys`/`t` are parallel
+// arrays (key name and ms offset from the first keystroke) covering the raw
+// key log (see formatKeyForLog in app.js) starting at the space before the
+// mistyped word (or the very first character, if it's the first word of the
+// test), through the error itself and up to 300ms afterward.
 const ERROR_SAMPLES_MAX = 10000;
 
 // Append one error sample, dropping the oldest once the store exceeds
