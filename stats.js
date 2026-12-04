@@ -1,6 +1,6 @@
 // IndexedDB setup
 const DB_NAME = 'TypingTestDB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let db;
 
 // Initialize IndexedDB
@@ -27,6 +27,10 @@ async function initDB() {
             
             if (!db.objectStoreNames.contains('settings')) {
                 db.createObjectStore('settings', { keyPath: 'key' });
+            }
+
+            if (!db.objectStoreNames.contains('errorSamples')) {
+                db.createObjectStore('errorSamples', { keyPath: 'id', autoIncrement: true });
             }
         };
     });
@@ -326,6 +330,36 @@ async function displayCharDistribution() {
 }
 
 // Export data as JSON
+// Return every stored error sample (raw keystroke captures around typing
+// errors), used by the "Download error samples" button below.
+async function getErrorSamples() {
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(['errorSamples'], 'readonly');
+        const store = transaction.objectStore('errorSamples');
+        const request = store.getAll();
+
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+// Download every recorded error sample as a standalone JSON file.
+async function downloadErrorSamples() {
+    const samples = await getErrorSamples();
+
+    const dataStr = JSON.stringify(samples, null, 4);
+    const blob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `error-samples-${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
 async function exportData() {
     const wordStats = await getWordStats();
     const mistypedChars = await getMistypedChars();
@@ -357,13 +391,14 @@ async function clearAllData() {
     }
     
     return new Promise((resolve, reject) => {
-        const transaction = db.transaction(['wordStats', 'mistypedChars', 'settings'], 'readwrite');
+        const transaction = db.transaction(['wordStats', 'mistypedChars', 'settings', 'errorSamples'], 'readwrite');
         
         const wordStatsStore = transaction.objectStore('wordStats');
         const mistypedCharsStore = transaction.objectStore('mistypedChars');
         
         wordStatsStore.clear();
         mistypedCharsStore.clear();
+        transaction.objectStore('errorSamples').clear();
         // Only the sprint history and pair-delay timings are statistics; the
         // other settings (options, keymap, ...) are left alone.
         transaction.objectStore('settings').delete('sprintRuns');
@@ -1273,6 +1308,7 @@ async function init() {
     
     // Setup export button
     document.getElementById('export-btn').addEventListener('click', exportData);
+    document.getElementById('export-errors-btn').addEventListener('click', downloadErrorSamples);
     
     // Setup clear button
     document.getElementById('clear-btn').addEventListener('click', clearAllData);

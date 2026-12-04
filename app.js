@@ -1,5 +1,5 @@
 import { WORDS } from './words.js';
-import { initDB, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedProgress, saveMixedProgress, loadKeymap, addSprintRun, CHAR_PAIR_BIN_COUNT, delayToBinIndex, mergeCharPairDelays, mergeWordDelays, DEFAULT_MODES, DEFAULT_KEYMAP, computeBetaPrior, getFailRate } from './db.js';
+import { initDB, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedProgress, saveMixedProgress, loadKeymap, addSprintRun, CHAR_PAIR_BIN_COUNT, delayToBinIndex, mergeCharPairDelays, mergeWordDelays, DEFAULT_MODES, DEFAULT_KEYMAP, computeBetaPrior, getFailRate, addErrorSample } from './db.js';
 import { initSlowMode } from './slow.js';
 
 // Get current options (will be set after DB init)
@@ -679,6 +679,15 @@ class TypingTest {
         // Debug-only log of every closed word occurrence this attempt (correct
         // or not), rebuilt fresh each attempt. Not persisted anywhere.
         this.wordPaceLog = [];
+        // Raw keydown log since the last word boundary (the space before the
+        // current word, or the very start of the text for the first word),
+        // used to build error samples when an error interrupts the test (see
+        // startErrorSampleCapture()). Reset whenever a new word begins.
+        this.errorKeyBuffer = [];
+        this.errorKeyBufferStart = null;
+        // Set to a finalize function while the 300ms post-error capture
+        // window is open; called early if the user presses Enter sooner.
+        this.pendingErrorFinalize = null;
         // requestAnimationFrame handle for the progress bar animation loop,
         // null when not running (before first keystroke, or test not active)
         this.progressRAF = null;
@@ -708,6 +717,18 @@ class TypingTest {
             if (logEntry) {
                 this.keyLog.push(logEntry);
                 if (this.keyLog.length > 300) this.keyLog.shift();
+
+                // Error-sample buffer: starts fresh at each word boundary (the
+                // leading space, or the very first character of the test), so
+                // it always holds "everything typed since the start of the
+                // current word" for handleImmediateErrorAction() to snapshot.
+                if (this.isWordBoundaryStart(this.typedText.length)) {
+                    this.errorKeyBuffer = [];
+                    this.errorKeyBufferStart = null;
+                }
+                const now = Date.now();
+                if (this.errorKeyBufferStart === null) this.errorKeyBufferStart = now;
+                this.errorKeyBuffer.push({ key: logEntry.text, t: now - this.errorKeyBufferStart });
             }
 
             // Tab is allowed through so the page stays keyboard-navigable.
@@ -838,6 +859,9 @@ class TypingTest {
         this.wordStartTime = new Array(this.words.length).fill(null);
         this.wordEndRecorded = new Array(this.words.length).fill(false);
         this.wordPaceLog = [];
+        this.errorKeyBuffer = [];
+        this.errorKeyBufferStart = null;
+        this.pendingErrorFinalize = null;
         this.inputElement.value = '';
         this.inputElement.disabled = false;
         this.inputElement.focus();
@@ -870,6 +894,58 @@ class TypingTest {
         return -1;
     }
 
+    // True if `len` (the typed-text length *before* the next keystroke lands)
+    // is the position where a new word begins: either the very start of the
+    // text, or the leading space right before a later word. Used to reset
+    // errorKeyBuffer so it always covers "since the start of the current
+    // word", matching handleImmediateErrorAction()'s error-sample capture.
+    isWordBoundaryStart(len) {
+        if (len === 0) return true;
+        for (const range of this.wordRanges) {
+            if (range.start > 0 && len === range.start - 1) return true;
+        }
+        return false;
+    }
+
+    // Saves a snapshot of errorKeyBuffer (the raw keystrokes since the start of
+    // the word that just failed) as an error sample, continuing to capture for
+    // up to 300ms after the error so near-simultaneous or swapped keystrokes
+    // (e.g. the correct letter typed right after a wrong one) are included.
+    // Finalizes early — saving whatever was captured so far — if the user
+    // presses Enter before the 300ms window elapses (see handleEnter below).
+    startErrorSampleCapture(failedWordIndex) {
+        if (failedWordIndex < 0 || failedWordIndex >= this.words.length) return;
+        const word = this.words[failedWordIndex];
+
+        let finalized = false;
+        const finalize = () => {
+            if (finalized) return;
+            finalized = true;
+            clearTimeout(timeoutHandle);
+            document.removeEventListener('keydown', captureListener);
+            this.pendingErrorFinalize = null;
+
+            const keys = this.errorKeyBuffer.map(entry => ({ ...entry }));
+            addErrorSample({ word, keys, timestamp: Date.now() }).catch(e =>
+                console.error('Failed to save error sample:', e)
+            );
+        };
+
+        // The input is already disabled at this point, so it no longer
+        // receives keydown events — listen on document instead to keep
+        // capturing the quick follow-up keystrokes.
+        const captureListener = (e) => {
+            if (MODIFIER_KEYS.has(e.key)) return;
+            const now = Date.now();
+            if (this.errorKeyBufferStart === null) this.errorKeyBufferStart = now;
+            this.errorKeyBuffer.push({ key: formatKeyForLog(e), t: now - this.errorKeyBufferStart });
+        };
+
+        document.addEventListener('keydown', captureListener);
+        const timeoutHandle = setTimeout(finalize, 300);
+        this.pendingErrorFinalize = finalize;
+    }
+
     async handleImmediateErrorAction(action, errorCharIndex) {
         this.inputElement.disabled = true;
         this.stopProgressBar();
@@ -877,6 +953,7 @@ class TypingTest {
         this.clearBlackWall();
 
         const failedWordIndex = this.getWordIndexForError(errorCharIndex);
+        this.startErrorSampleCapture(failedWordIndex);
         if (OPTIONS.recordStats !== false) {
             try {
                 const words = [];
@@ -952,6 +1029,10 @@ class TypingTest {
         const handleEnter = (e) => {
             if (e.key !== 'Enter') return;
             document.removeEventListener('keydown', handleEnter);
+
+            // Capture whatever was recorded so far rather than waiting the
+            // full 300ms, since the user is already moving on.
+            if (this.pendingErrorFinalize) this.pendingErrorFinalize();
 
             this.attemptCount = nextAttempt;
 
@@ -1415,9 +1496,12 @@ class TypingTest {
         this.pairDelayCounts = {};
         this.lastKeystrokeTime = null;
         this.lastKeystrokeChar = null;
-        this.wordRanges = this.computeWordRanges();
         this.wordStartTime = new Array(this.words.length).fill(null);
         this.wordEndRecorded = new Array(this.words.length).fill(false);
+        this.wordPaceLog = [];
+        this.errorKeyBuffer = [];
+        this.errorKeyBufferStart = null;
+        this.pendingErrorFinalize = null;
         this.wordDelayCounts = {};
         this.wordPaceLog = [];
         this.stopProgressBar();

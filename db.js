@@ -1,6 +1,6 @@
 // Shared IndexedDB setup
 const DB_NAME = 'TypingTestDB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let db;
 
 const DEFAULT_MODES = {
@@ -309,6 +309,10 @@ async function initDB() {
 
             if (!database.objectStoreNames.contains('settings')) {
                 database.createObjectStore('settings', { keyPath: 'key' });
+            }
+
+            if (!database.objectStoreNames.contains('errorSamples')) {
+                database.createObjectStore('errorSamples', { keyPath: 'id', autoIncrement: true });
             }
         };
     });
@@ -713,4 +717,59 @@ function getFailRate(stats, method, prior) {
     return n > 0 ? stats.failures / n : 0;
 }
 
-export { initDB, db, getSetting, saveSetting, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedTargetedCount, saveMixedTargetedCount, loadMixedProgress, saveMixedProgress, loadSprintRuns, addSprintRun, clearSprintRuns, CHAR_PAIR_BIN_SIZE, CHAR_PAIR_BIN_COUNT, delayToBinIndex, loadCharPairDelays, mergeCharPairDelays, clearCharPairDelays, loadWordDelays, mergeWordDelays, clearWordDelays, loadKeymap, saveKeymap, sanitizeKeymap, findMissingLetters, sanitizeOptions, sanitizeModes, computeBetaPrior, bayesianFailRate, getFailRate, DEFAULT_MODES, DEFAULT_MIXED_TARGETED_COUNT, DEFAULT_KEYMAP, KEYMAP_ROWS, KEYMAP_COLS, OPTION_FIELDS };
+// --- Error samples ------------------------------------------------------
+// Raw keystroke capture around typing errors (only recorded when the
+// "On Error" mode option is 'restart' or 'new-test'), used for later offline
+// analysis of mistake patterns (swapped letters, near-simultaneous presses,
+// etc.). Each sample is { word, keys: [{key, t}], timestamp }, where `keys`
+// is the raw key log (see formatKeyForLog in app.js) starting at the space
+// before the mistyped word (or the very first character, if it's the first
+// word of the test), through the error itself and up to 300ms afterward.
+const ERROR_SAMPLES_MAX = 10000;
+
+// Append one error sample, dropping the oldest once the store exceeds
+// ERROR_SAMPLES_MAX (FIFO cap).
+async function addErrorSample(sample) {
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(['errorSamples'], 'readwrite');
+        const store = transaction.objectStore('errorSamples');
+
+        store.add(sample);
+
+        // Trim oldest entries once over the cap. Keys are auto-incrementing,
+        // so the lowest keys are the oldest samples.
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+            const excess = countReq.result - ERROR_SAMPLES_MAX;
+            if (excess > 0) {
+                const cursorReq = store.openCursor();
+                let deleted = 0;
+                cursorReq.onsuccess = (event) => {
+                    const cursor = event.target.result;
+                    if (cursor && deleted < excess) {
+                        cursor.delete();
+                        deleted++;
+                        cursor.continue();
+                    }
+                };
+            }
+        };
+
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+    });
+}
+
+// Return every stored error sample (used by the stats page's download button).
+async function getErrorSamples() {
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(['errorSamples'], 'readonly');
+        const store = transaction.objectStore('errorSamples');
+        const request = store.getAll();
+
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+export { initDB, db, getSetting, saveSetting, loadModes, saveModes, loadActiveMode, saveActiveMode, loadMixedTargetedCount, saveMixedTargetedCount, loadMixedProgress, saveMixedProgress, loadSprintRuns, addSprintRun, clearSprintRuns, CHAR_PAIR_BIN_SIZE, CHAR_PAIR_BIN_COUNT, delayToBinIndex, loadCharPairDelays, mergeCharPairDelays, clearCharPairDelays, loadWordDelays, mergeWordDelays, clearWordDelays, loadKeymap, saveKeymap, sanitizeKeymap, findMissingLetters, sanitizeOptions, sanitizeModes, computeBetaPrior, bayesianFailRate, getFailRate, addErrorSample, getErrorSamples, DEFAULT_MODES, DEFAULT_MIXED_TARGETED_COUNT, DEFAULT_KEYMAP, KEYMAP_ROWS, KEYMAP_COLS, OPTION_FIELDS };
