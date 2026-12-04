@@ -939,38 +939,54 @@ async function displayPairHeatmap() {
     if (!container) return;
 
     const stored = await getCharPairDelays();
-    const pairs = Object.entries(stored).filter(([key, bins]) => key.length === 2 && bins.some(n => n > 0));
-    if (pairs.length === 0) {
+    const allPairs = Object.entries(stored).filter(([key, bins]) => key.length === 2 && bins.some(n => n > 0));
+    if (allPairs.length === 0) {
         container.innerHTML = '<p class="empty-state">No keystroke timing recorded yet.</p>';
         return;
     }
 
-    const firstChars = new Set();
-    const secondChars = new Set();
-    const cells = new Map();
-    for (const [key, bins] of pairs) {
-        const first = key[0];
-        const second = key[1];
-        firstChars.add(first);
-        secondChars.add(second);
-        let count = 0;
-        let weightedSum = 0;
-        for (let i = 0; i < CHAR_PAIR_BIN_COUNT; i++) {
-            const n = bins[i] || 0;
-            count += n;
-            weightedSum += n * binMidpoint(i);
+    // 'letters' mode restricts both rows and columns to lowercase a-z and the
+    // space, hiding digits/punctuation/shifted characters to keep the grid
+    // focused on normal word-typing pairs.
+    const isLetterChar = (c) => c === ' ' || (c >= 'a' && c <= 'z');
+
+    function buildData(filter) {
+        const pairs = filter === 'letters'
+            ? allPairs.filter(([key]) => isLetterChar(key[0]) && isLetterChar(key[1]))
+            : allPairs;
+
+        const firstChars = new Set();
+        const secondChars = new Set();
+        const cells = new Map();
+        for (const [key, bins] of pairs) {
+            const first = key[0];
+            const second = key[1];
+            firstChars.add(first);
+            secondChars.add(second);
+            let count = 0;
+            let weightedSum = 0;
+            for (let i = 0; i < CHAR_PAIR_BIN_COUNT; i++) {
+                const n = bins[i] || 0;
+                count += n;
+                weightedSum += n * binMidpoint(i);
+            }
+            cells.set(first + '\u0000' + second, {
+                avg: count > 0 ? weightedSum / count : 0,
+                median: binsPercentile(bins, 0.5),
+                p20: binsPercentile(bins, 0.2),
+                count,
+                bins
+            });
         }
-        cells.set(first + '\u0000' + second, {
-            avg: count > 0 ? weightedSum / count : 0,
-            median: binsPercentile(bins, 0.5),
-            p20: binsPercentile(bins, 0.2),
-            count,
-            bins
-        });
+
+        return {
+            rows: [...firstChars].sort(),
+            cols: [...secondChars].sort(),
+            cells
+        };
     }
 
-    const rows = [...firstChars].sort();
-    const cols = [...secondChars].sort();
+    let { rows, cols, cells } = buildData('all');
 
     container.innerHTML = '';
 
@@ -1050,6 +1066,17 @@ async function displayPairHeatmap() {
             if (radio.checked) renderGrid(radio.value);
         });
     });
+
+    const filterRadios = document.querySelectorAll('input[name="heatmap-filter"]');
+    filterRadios.forEach(radio => {
+        radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            ({ rows, cols, cells } = buildData(radio.value));
+            const metric = document.querySelector('input[name="heatmap-metric"]:checked');
+            renderGrid(metric ? metric.value : 'avg');
+        });
+    });
+
     const checked = document.querySelector('input[name="heatmap-metric"]:checked');
     renderGrid(checked ? checked.value : 'avg');
 }

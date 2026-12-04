@@ -718,13 +718,16 @@ class TypingTest {
                 this.keyLog.push(logEntry);
                 if (this.keyLog.length > 300) this.keyLog.shift();
 
-                // Error-sample buffer: starts fresh at each word boundary (the
-                // leading space, or the very first character of the test), so
-                // it always holds "everything typed since the start of the
-                // current word" for handleImmediateErrorAction() to snapshot.
-                if (this.isWordBoundaryStart(this.typedText.length)) {
+                // Error-sample buffer: always holds "everything typed since
+                // the start of the current word" (including its leading
+                // space). Recomputed from scratch every keystroke, so it
+                // self-corrects instead of depending on catching one exact
+                // boundary instant.
+                const ownerIndex = this.getWordIndexForPosition(this.typedText.length);
+                if (ownerIndex !== this.errorBufferWordIndex) {
                     this.errorKeyBuffer = [];
                     this.errorKeyBufferStart = null;
+                    this.errorBufferWordIndex = ownerIndex;
                 }
                 const now = Date.now();
                 if (this.errorKeyBufferStart === null) this.errorKeyBufferStart = now;
@@ -861,6 +864,7 @@ class TypingTest {
         this.wordPaceLog = [];
         this.errorKeyBuffer = [];
         this.errorKeyBufferStart = null;
+        this.errorBufferWordIndex = null;
         this.pendingErrorFinalize = null;
         this.inputElement.value = '';
         this.inputElement.disabled = false;
@@ -894,17 +898,18 @@ class TypingTest {
         return -1;
     }
 
-    // True if `len` (the typed-text length *before* the next keystroke lands)
-    // is the position where a new word begins: either the very start of the
-    // text, or the leading space right before a later word. Used to reset
-    // errorKeyBuffer so it always covers "since the start of the current
-    // word", matching handleImmediateErrorAction()'s error-sample capture.
-    isWordBoundaryStart(len) {
-        if (len === 0) return true;
-        for (const range of this.wordRanges) {
-            if (range.start > 0 && len === range.start - 1) return true;
+    // Which word (index into this.words) owns typing position `pos` (the
+    // length of typedText right before the next keystroke lands), where a
+    // word "owns" its leading space as well as its own letters. Returns null
+    // if wordRanges hasn't been computed yet. Used to keep errorKeyBuffer
+    // scoped to exactly the word currently being typed.
+    getWordIndexForPosition(pos) {
+        for (let i = 0; i < this.wordRanges.length; i++) {
+            const range = this.wordRanges[i];
+            const lowerBound = range.start > 0 ? range.start - 1 : range.start;
+            if (pos >= lowerBound && pos < range.end) return i;
         }
-        return false;
+        return this.wordRanges.length > 0 ? this.wordRanges.length - 1 : null;
     }
 
     // Saves a snapshot of errorKeyBuffer (the raw keystrokes since the start of
@@ -1502,6 +1507,7 @@ class TypingTest {
         this.wordPaceLog = [];
         this.errorKeyBuffer = [];
         this.errorKeyBufferStart = null;
+        this.errorBufferWordIndex = null;
         this.pendingErrorFinalize = null;
         this.wordDelayCounts = {};
         this.wordPaceLog = [];
