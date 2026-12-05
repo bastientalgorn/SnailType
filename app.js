@@ -1502,6 +1502,7 @@ class TypingTest {
         this.pairDelayCounts = {};
         this.lastKeystrokeTime = null;
         this.lastKeystrokeChar = null;
+        this.wordRanges = this.computeWordRanges();
         this.wordStartTime = new Array(this.words.length).fill(null);
         this.wordEndRecorded = new Array(this.words.length).fill(false);
         this.wordPaceLog = [];
